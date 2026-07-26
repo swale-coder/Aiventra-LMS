@@ -1,0 +1,325 @@
+-- ============================================================
+-- IWAY LMS — MySQL Database Schema
+-- Developed by Aiventra AI
+-- Import: mysql -u root -p iway_lms < database/schema.sql
+-- ============================================================
+
+CREATE DATABASE IF NOT EXISTS iway_lms CHARACTER SET utf8mb4;
+USE iway_lms;
+
+CREATE TABLE User (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(150) NOT NULL,
+  email VARCHAR(150) NOT NULL UNIQUE,
+  password VARCHAR(255) NOT NULL,
+  role ENUM('SUPER_ADMIN','TRAINER','STUDENT') NOT NULL DEFAULT 'STUDENT',
+  phone VARCHAR(20),
+  avatar VARCHAR(255),
+  bio TEXT,
+  designation VARCHAR(150),
+  isActive BOOLEAN DEFAULT TRUE,
+  emailVerified BOOLEAN DEFAULT FALSE,
+  verifyToken VARCHAR(255),
+  verifyTokenExpiry DATETIME,
+  resetToken VARCHAR(255),
+  resetTokenExpiry DATETIME,
+  createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+CREATE TABLE Category (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(100) NOT NULL UNIQUE,
+  slug VARCHAR(100) NOT NULL UNIQUE
+);
+
+CREATE TABLE Course (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  title VARCHAR(200) NOT NULL,
+  slug VARCHAR(200) NOT NULL UNIQUE,
+  description TEXT NOT NULL,
+  thumbnail VARCHAR(255),
+  syllabusUrl VARCHAR(255),
+  duration VARCHAR(50),
+  price DECIMAL(10,2) DEFAULT 0,
+  learningOutcomes JSON,
+  status ENUM('DRAFT','PUBLISHED') DEFAULT 'DRAFT',
+  categoryId INT,
+  instructorId INT,
+  createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (categoryId) REFERENCES Category(id) ON DELETE SET NULL,
+  FOREIGN KEY (instructorId) REFERENCES User(id) ON DELETE SET NULL
+);
+
+CREATE TABLE CourseModule (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  courseId INT NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  `order` INT DEFAULT 0,
+  FOREIGN KEY (courseId) REFERENCES Course(id) ON DELETE CASCADE
+);
+
+CREATE TABLE CurriculumItem (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  moduleId INT NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  type ENUM('VIDEO','DOC','QUIZ','ASSIGNMENT') NOT NULL,
+  contentUrl VARCHAR(255),
+  `order` INT DEFAULT 0,
+  FOREIGN KEY (moduleId) REFERENCES CourseModule(id) ON DELETE CASCADE
+);
+
+CREATE TABLE Internship (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  title VARCHAR(200) NOT NULL,
+  slug VARCHAR(200) NOT NULL UNIQUE,
+  description TEXT NOT NULL,
+  category VARCHAR(100) NOT NULL,
+  thumbnail VARCHAR(255),
+  duration VARCHAR(50),
+  price DECIMAL(10,2) DEFAULT 0,
+  status ENUM('DRAFT','PUBLISHED') DEFAULT 'DRAFT',
+  mentorId INT,
+  createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (mentorId) REFERENCES User(id) ON DELETE SET NULL
+);
+
+CREATE TABLE InternshipTask (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  internshipId INT NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  description TEXT,
+  dayNumber INT NOT NULL,
+  dueDate DATETIME,
+  FOREIGN KEY (internshipId) REFERENCES Internship(id) ON DELETE CASCADE
+);
+
+CREATE TABLE TaskSubmission (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  taskId INT NOT NULL,
+  studentId INT NOT NULL,
+  fileUrl VARCHAR(255),
+  status ENUM('PENDING','SUBMITTED','REVIEWED','LATE') DEFAULT 'PENDING',
+  feedback TEXT,
+  submittedAt DATETIME,
+  createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (taskId) REFERENCES InternshipTask(id) ON DELETE CASCADE,
+  FOREIGN KEY (studentId) REFERENCES User(id) ON DELETE CASCADE
+);
+
+CREATE TABLE Enrollment (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  studentId INT NOT NULL,
+  courseId INT,
+  internshipId INT,
+  progress INT DEFAULT 0,
+  enrolledAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_enrollment (studentId, courseId, internshipId),
+  FOREIGN KEY (studentId) REFERENCES User(id) ON DELETE CASCADE,
+  FOREIGN KEY (courseId) REFERENCES Course(id) ON DELETE CASCADE,
+  FOREIGN KEY (internshipId) REFERENCES Internship(id) ON DELETE CASCADE
+);
+
+-- One row per Razorpay order. An Enrollment is only created once a Payment reaches 'PAID'
+-- (via signature verification on /api/payments/verify, or the /api/payments/webhook fallback).
+CREATE TABLE Payment (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  studentId INT NOT NULL,
+  courseId INT,
+  internshipId INT,
+  razorpayOrderId VARCHAR(191) NOT NULL UNIQUE,
+  razorpayPaymentId VARCHAR(191),
+  razorpaySignature VARCHAR(191),
+  amount DECIMAL(10,2) NOT NULL,
+  currency VARCHAR(10) DEFAULT 'INR',
+  status ENUM('CREATED', 'PAID', 'FAILED') DEFAULT 'CREATED',
+  createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_payment_student (studentId),
+  INDEX idx_payment_order (razorpayOrderId),
+  FOREIGN KEY (studentId) REFERENCES User(id) ON DELETE CASCADE,
+  FOREIGN KEY (courseId) REFERENCES Course(id) ON DELETE CASCADE,
+  FOREIGN KEY (internshipId) REFERENCES Internship(id) ON DELETE CASCADE
+);
+
+CREATE TABLE LiveClass (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  courseId INT NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  platform ENUM('ZOOM','GOOGLE_MEET') DEFAULT 'ZOOM',
+  joinUrl VARCHAR(255) NOT NULL,
+  scheduledAt DATETIME NOT NULL,
+  durationMin INT DEFAULT 60,
+  createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (courseId) REFERENCES Course(id) ON DELETE CASCADE
+);
+
+CREATE TABLE Attendance (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  liveClassId INT NOT NULL,
+  studentId INT NOT NULL,
+  present BOOLEAN DEFAULT FALSE,
+  markedAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_attendance (liveClassId, studentId),
+  FOREIGN KEY (liveClassId) REFERENCES LiveClass(id) ON DELETE CASCADE,
+  FOREIGN KEY (studentId) REFERENCES User(id) ON DELETE CASCADE
+);
+
+CREATE TABLE Recording (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  courseId INT NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  videoUrl VARCHAR(255) NOT NULL,
+  durationSec INT DEFAULT 0,
+  `order` INT DEFAULT 0,
+  createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (courseId) REFERENCES Course(id) ON DELETE CASCADE
+);
+
+CREATE TABLE Assignment (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  courseId INT NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  description TEXT,
+  dueDate DATETIME,
+  maxMarks INT DEFAULT 100,
+  createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (courseId) REFERENCES Course(id) ON DELETE CASCADE
+);
+
+CREATE TABLE AssignmentSubmission (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  assignmentId INT NOT NULL,
+  studentId INT NOT NULL,
+  fileUrl VARCHAR(255),
+  marksObtained INT,
+  feedback TEXT,
+  status ENUM('PENDING','SUBMITTED','REVIEWED','LATE') DEFAULT 'PENDING',
+  submittedAt DATETIME,
+  createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (assignmentId) REFERENCES Assignment(id) ON DELETE CASCADE,
+  FOREIGN KEY (studentId) REFERENCES User(id) ON DELETE CASCADE
+);
+
+CREATE TABLE Quiz (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  courseId INT NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  durationMin INT DEFAULT 30,
+  totalMarks INT DEFAULT 100,
+  FOREIGN KEY (courseId) REFERENCES Course(id) ON DELETE CASCADE
+);
+
+CREATE TABLE QuizQuestion (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  quizId INT NOT NULL,
+  question TEXT NOT NULL,
+  options JSON NOT NULL,
+  correctOption INT NOT NULL,
+  marks INT DEFAULT 1,
+  FOREIGN KEY (quizId) REFERENCES Quiz(id) ON DELETE CASCADE
+);
+
+CREATE TABLE QuizAttempt (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  quizId INT NOT NULL,
+  studentId INT NOT NULL,
+  score INT NOT NULL,
+  answers JSON,
+  attemptedAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (quizId) REFERENCES Quiz(id) ON DELETE CASCADE,
+  FOREIGN KEY (studentId) REFERENCES User(id) ON DELETE CASCADE
+);
+
+CREATE TABLE Certificate (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  certificateId VARCHAR(50) NOT NULL UNIQUE,
+  studentId INT NOT NULL,
+  courseId INT,
+  internshipId INT,
+  issueDate DATETIME DEFAULT CURRENT_TIMESTAMP,
+  qrCodeUrl VARCHAR(255),
+  pdfUrl VARCHAR(255),
+  signedBy VARCHAR(150) DEFAULT 'Aiventra AI — IWAY LMS',
+  FOREIGN KEY (studentId) REFERENCES User(id) ON DELETE CASCADE,
+  FOREIGN KEY (courseId) REFERENCES Course(id) ON DELETE SET NULL,
+  FOREIGN KEY (internshipId) REFERENCES Internship(id) ON DELETE SET NULL
+);
+
+CREATE TABLE CertificateTemplate (
+  id INT PRIMARY KEY DEFAULT 1,
+  platformName VARCHAR(150) DEFAULT 'IWAY LMS',
+  title VARCHAR(150) DEFAULT 'Certificate of Completion',
+  bodyText TEXT,
+  primaryColor VARCHAR(20) DEFAULT '#2A4DF5',
+  accentColor VARCHAR(20) DEFAULT '#FF7A45',
+  logoUrl VARCHAR(255),
+  signatureUrl VARCHAR(255),
+  signatureName VARCHAR(150) DEFAULT 'Aiventra AI',
+  signatureTitle VARCHAR(150) DEFAULT 'Director, IWAY LMS',
+  backgroundStyle VARCHAR(20) DEFAULT 'CLASSIC',
+  updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+CREATE TABLE Notification (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  userId INT NOT NULL,
+  type ENUM('ASSIGNMENT','QUIZ','LIVE_CLASS','CERTIFICATE','ATTENDANCE','GENERAL') DEFAULT 'GENERAL',
+  title VARCHAR(200) NOT NULL,
+  message TEXT NOT NULL,
+  link VARCHAR(255),
+  `read` BOOLEAN DEFAULT FALSE,
+  createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (userId) REFERENCES User(id) ON DELETE CASCADE
+);
+
+CREATE TABLE CorporateLead (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  companyName VARCHAR(200) NOT NULL,
+  contactName VARCHAR(150) NOT NULL,
+  email VARCHAR(150) NOT NULL,
+  phone VARCHAR(20),
+  trainingType VARCHAR(150),
+  message TEXT,
+  status ENUM('NEW','CONTACTED','IN_PROGRESS','CLOSED') DEFAULT 'NEW',
+  createdAt DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE GalleryAlbum (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  title VARCHAR(200) NOT NULL,
+  description TEXT,
+  coverImage VARCHAR(255),
+  createdAt DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE GalleryItem (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  albumId INT NOT NULL,
+  type ENUM('IMAGE','VIDEO') DEFAULT 'IMAGE',
+  url VARCHAR(255) NOT NULL,
+  caption VARCHAR(255),
+  createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (albumId) REFERENCES GalleryAlbum(id) ON DELETE CASCADE
+);
+
+CREATE TABLE Testimonial (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  studentName VARCHAR(150) NOT NULL,
+  courseName VARCHAR(200),
+  message TEXT NOT NULL,
+  rating INT DEFAULT 5,
+  photo VARCHAR(255),
+  featured BOOLEAN DEFAULT TRUE
+);
+
+CREATE TABLE ContactMessage (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(150) NOT NULL,
+  email VARCHAR(150) NOT NULL,
+  phone VARCHAR(20),
+  subject VARCHAR(200),
+  message TEXT NOT NULL,
+  createdAt DATETIME DEFAULT CURRENT_TIMESTAMP
+);

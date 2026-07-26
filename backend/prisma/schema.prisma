@@ -1,0 +1,422 @@
+// IWAY LMS — Database Schema (MySQL via Prisma)
+// Developed by Aiventra AI
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  SUPER_ADMIN
+  TRAINER
+  STUDENT
+}
+
+enum CourseStatus {
+  DRAFT
+  PUBLISHED
+}
+
+enum SubmissionStatus {
+  PENDING
+  SUBMITTED
+  REVIEWED
+  LATE
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  IN_PROGRESS
+  CLOSED
+}
+
+enum Platform {
+  ZOOM
+  GOOGLE_MEET
+}
+
+enum MediaType {
+  IMAGE
+  VIDEO
+}
+
+enum NotificationType {
+  ASSIGNMENT
+  QUIZ
+  LIVE_CLASS
+  CERTIFICATE
+  ATTENDANCE
+  GENERAL
+}
+
+enum PaymentStatus {
+  CREATED // Razorpay order created, checkout not yet completed
+  PAID // signature verified (or webhook-confirmed) and enrollment granted
+  FAILED // payment failed or signature verification failed
+}
+
+model User {
+  id                Int       @id @default(autoincrement())
+  name              String
+  email             String    @unique
+  password          String
+  role              Role      @default(STUDENT)
+  phone             String?
+  avatar            String?
+  bio               String?   @db.Text
+  designation       String? // for trainers: e.g. "Senior AI Trainer"
+  isActive          Boolean   @default(true)
+  emailVerified     Boolean   @default(false)
+  verifyToken       String?
+  verifyTokenExpiry DateTime?
+  resetToken        String?
+  resetTokenExpiry  DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  coursesTaught     Course[]               @relation("InstructorCourses")
+  internshipsMentor Internship[]           @relation("MentorInternships")
+  enrollments       Enrollment[]
+  submissions       AssignmentSubmission[]
+  taskSubmissions   TaskSubmission[]
+  quizAttempts      QuizAttempt[]
+  certificates      Certificate[]
+  attendance        Attendance[]
+  notifications     Notification[]
+  payments          Payment[]
+}
+
+model Notification {
+  id        Int              @id @default(autoincrement())
+  userId    Int
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      NotificationType @default(GENERAL)
+  title     String
+  message   String           @db.Text
+  link      String?
+  read      Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  @@index([userId, read])
+}
+
+model Category {
+  id      Int      @id @default(autoincrement())
+  name    String   @unique
+  slug    String   @unique
+  courses Course[]
+}
+
+model Course {
+  id               Int          @id @default(autoincrement())
+  title            String
+  slug             String       @unique
+  description      String       @db.Text
+  thumbnail        String?
+  syllabusUrl      String?
+  duration         String // e.g. "8 Weeks"
+  price            Decimal      @default(0) @db.Decimal(10, 2)
+  learningOutcomes Json? // string[]
+  status           CourseStatus @default(DRAFT)
+  categoryId       Int?
+  category         Category?    @relation(fields: [categoryId], references: [id])
+  instructorId     Int?
+  instructor       User?        @relation("InstructorCourses", fields: [instructorId], references: [id])
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  modules      CourseModule[]
+  enrollments  Enrollment[]
+  liveClasses  LiveClass[]
+  recordings   Recording[]
+  assignments  Assignment[]
+  quizzes      Quiz[]
+  certificates Certificate[]
+  payments     Payment[]
+}
+
+model CourseModule {
+  id       Int              @id @default(autoincrement())
+  courseId Int
+  course   Course           @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title    String
+  order    Int              @default(0)
+  items    CurriculumItem[]
+}
+
+model CurriculumItem {
+  id         Int          @id @default(autoincrement())
+  moduleId   Int
+  module     CourseModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  title      String
+  type       String // VIDEO | DOC | QUIZ | ASSIGNMENT
+  contentUrl String?
+  order      Int          @default(0)
+}
+
+model Internship {
+  id          Int          @id @default(autoincrement())
+  title       String
+  slug        String       @unique
+  description String       @db.Text
+  category    String // AI | Web Development | Cloud Computing | Data Science | Custom
+  thumbnail   String?
+  duration    String
+  price       Decimal      @default(0) @db.Decimal(10, 2)
+  status      CourseStatus @default(DRAFT)
+  mentorId    Int?
+  mentor      User?        @relation("MentorInternships", fields: [mentorId], references: [id])
+  createdAt   DateTime     @default(now())
+
+  tasks        InternshipTask[]
+  enrollments  Enrollment[]
+  certificates Certificate[]
+  payments     Payment[]
+}
+
+model InternshipTask {
+  id           Int              @id @default(autoincrement())
+  internshipId Int
+  internship   Internship       @relation(fields: [internshipId], references: [id], onDelete: Cascade)
+  title        String
+  description  String           @db.Text
+  dayNumber    Int
+  dueDate      DateTime?
+  submissions  TaskSubmission[]
+}
+
+model TaskSubmission {
+  id          Int              @id @default(autoincrement())
+  taskId      Int
+  task        InternshipTask   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  studentId   Int
+  student     User             @relation(fields: [studentId], references: [id])
+  fileUrl     String?
+  status      SubmissionStatus @default(PENDING)
+  feedback    String?
+  submittedAt DateTime?
+  createdAt   DateTime         @default(now())
+}
+
+model Enrollment {
+  id           Int         @id @default(autoincrement())
+  studentId    Int
+  student      User        @relation(fields: [studentId], references: [id])
+  courseId     Int?
+  course       Course?     @relation(fields: [courseId], references: [id])
+  internshipId Int?
+  internship   Internship? @relation(fields: [internshipId], references: [id])
+  progress     Int         @default(0) // percent
+  enrolledAt   DateTime    @default(now())
+
+  @@unique([studentId, courseId, internshipId])
+}
+
+// One row per Razorpay order. A paid course/internship is only enrolled once a payment
+// row here reaches PAID status (via signature verification or webhook confirmation).
+model Payment {
+  id                Int           @id @default(autoincrement())
+  studentId         Int
+  student           User          @relation(fields: [studentId], references: [id])
+  courseId          Int?
+  course            Course?       @relation(fields: [courseId], references: [id])
+  internshipId      Int?
+  internship        Internship?   @relation(fields: [internshipId], references: [id])
+  razorpayOrderId   String        @unique
+  razorpayPaymentId String?
+  razorpaySignature String?
+  amount            Decimal       @db.Decimal(10, 2) // in rupees (not paise)
+  currency          String        @default("INR")
+  status            PaymentStatus @default(CREATED)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([studentId])
+  @@index([razorpayOrderId])
+}
+
+model LiveClass {
+  id          Int      @id @default(autoincrement())
+  courseId    Int
+  course      Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title       String
+  platform    Platform @default(ZOOM)
+  joinUrl     String
+  scheduledAt DateTime
+  durationMin Int      @default(60)
+  createdAt   DateTime @default(now())
+
+  attendance Attendance[]
+}
+
+model Attendance {
+  id          Int       @id @default(autoincrement())
+  liveClassId Int
+  liveClass   LiveClass @relation(fields: [liveClassId], references: [id], onDelete: Cascade)
+  studentId   Int
+  student     User      @relation(fields: [studentId], references: [id])
+  present     Boolean   @default(false)
+  markedAt    DateTime  @default(now())
+
+  @@unique([liveClassId, studentId])
+}
+
+model Recording {
+  id          Int      @id @default(autoincrement())
+  courseId    Int
+  course      Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title       String
+  videoUrl    String
+  durationSec Int      @default(0)
+  order       Int      @default(0)
+  createdAt   DateTime @default(now())
+}
+
+model Assignment {
+  id          Int       @id @default(autoincrement())
+  courseId    Int
+  course      Course    @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title       String
+  description String    @db.Text
+  dueDate     DateTime?
+  maxMarks    Int       @default(100)
+  createdAt   DateTime  @default(now())
+
+  submissions AssignmentSubmission[]
+}
+
+model AssignmentSubmission {
+  id            Int              @id @default(autoincrement())
+  assignmentId  Int
+  assignment    Assignment       @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  studentId     Int
+  student       User             @relation(fields: [studentId], references: [id])
+  fileUrl       String?
+  marksObtained Int?
+  feedback      String?
+  status        SubmissionStatus @default(PENDING)
+  submittedAt   DateTime?
+  createdAt     DateTime         @default(now())
+}
+
+model Quiz {
+  id          Int            @id @default(autoincrement())
+  courseId    Int
+  course      Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title       String
+  durationMin Int            @default(30)
+  totalMarks  Int            @default(100)
+  questions   QuizQuestion[]
+  attempts    QuizAttempt[]
+}
+
+model QuizQuestion {
+  id            Int    @id @default(autoincrement())
+  quizId        Int
+  quiz          Quiz   @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  question      String @db.Text
+  options       Json // string[]
+  correctOption Int // index
+  marks         Int    @default(1)
+}
+
+model QuizAttempt {
+  id          Int      @id @default(autoincrement())
+  quizId      Int
+  quiz        Quiz     @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  studentId   Int
+  student     User     @relation(fields: [studentId], references: [id])
+  score       Int
+  answers     Json
+  attemptedAt DateTime @default(now())
+}
+
+model Certificate {
+  id            Int         @id @default(autoincrement())
+  certificateId String      @unique // e.g. IWAY-2026-AB12CD
+  studentId     Int
+  student       User        @relation(fields: [studentId], references: [id])
+  courseId      Int?
+  course        Course?     @relation(fields: [courseId], references: [id])
+  internshipId  Int?
+  internship    Internship? @relation(fields: [internshipId], references: [id])
+  issueDate     DateTime    @default(now())
+  qrCodeUrl     String?
+  pdfUrl        String?
+  signedBy      String      @default("Aiventra AI — IWAY LMS")
+}
+
+// Single editable design used to render every certificate PDF. Always id=1 (singleton),
+// upserted by the admin's template editor.
+model CertificateTemplate {
+  id           Int    @id @default(1)
+  platformName String @default("IWAY LMS")
+  title        String @default("Certificate of Completion")
+
+  bodyText String @db.Text
+
+  primaryColor    String   @default("#2A4DF5")
+  accentColor     String   @default("#FF7A45")
+  logoUrl         String?
+  signatureUrl    String?
+  signatureName   String   @default("Aiventra AI")
+  signatureTitle  String   @default("Director, IWAY LMS")
+  backgroundStyle String   @default("CLASSIC")
+  updatedAt       DateTime @updatedAt
+}
+
+model CorporateLead {
+  id           Int        @id @default(autoincrement())
+  companyName  String
+  contactName  String
+  email        String
+  phone        String?
+  trainingType String?
+  message      String?    @db.Text
+  status       LeadStatus @default(NEW)
+  createdAt    DateTime   @default(now())
+}
+
+model GalleryAlbum {
+  id          Int           @id @default(autoincrement())
+  title       String
+  description String?
+  coverImage  String?
+  createdAt   DateTime      @default(now())
+  items       GalleryItem[]
+}
+
+model GalleryItem {
+  id        Int          @id @default(autoincrement())
+  albumId   Int
+  album     GalleryAlbum @relation(fields: [albumId], references: [id], onDelete: Cascade)
+  type      MediaType    @default(IMAGE)
+  url       String
+  caption   String?
+  createdAt DateTime     @default(now())
+}
+
+model Testimonial {
+  id          Int     @id @default(autoincrement())
+  studentName String
+  courseName  String?
+  message     String  @db.Text
+  rating      Int     @default(5)
+  photo       String?
+  featured    Boolean @default(true)
+}
+
+model ContactMessage {
+  id        Int      @id @default(autoincrement())
+  name      String
+  email     String
+  phone     String?
+  subject   String?
+  message   String   @db.Text
+  createdAt DateTime @default(now())
+}

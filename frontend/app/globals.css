@@ -1,0 +1,42 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: #FAF9F5;
+  color: #0E1428;
+}
+
+::selection {
+  background: #FF7A45;
+  color: #fff;
+}
+
+/* Signature "build rail" — dotted progress line used across hero + dashboards
+   to represent the Learn -> Build -> Innovate -> Grow journey. */
+.build-rail {
+  background-image: linear-gradient(to right, #C9CCE8 50%, transparent 0%);
+  background-position: bottom;
+  background-size: 10px 2px;
+  background-repeat: repeat-x;
+}
+
+.container-iway {
+  max-width: 1200px;
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: 1.25rem;
+  padding-right: 1.25rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
